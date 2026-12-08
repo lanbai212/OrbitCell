@@ -1,6 +1,8 @@
 # OrbitCell: A Unified Multi-Omics Cellular World Model
 
-[**Technical Report (PDF)**](./OrbitCell_Paper.pdf) · [**Self-Service API Key Portal**](https://api.orbitcell.cn/apply) · [**API Health**](https://api.orbitcell.cn/v1/health)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24947912.svg)](https://doi.org/10.5281/zenodo.24947912)
+
+[**Zenodo Preprint (10.5281/zenodo.24947912)**](https://doi.org/10.5281/zenodo.24947912) · [**Technical Report (PDF)**](./OrbitCell_Paper.pdf) · [**Self-Service API Key Portal**](https://api.orbitcell.cn/apply) · [**API Health**](https://api.orbitcell.cn/v1/health)
 
 **OrbitCell** is a proprietary multi-omics cellular world model for human (*Homo sapiens*, GRCh38) single-cell and pseudobulk biology. Encoding genetic edits, signaling cytokines, and dose-conditioned small molecules into continuous trajectory operators and isolating causal treatment responses via paired unperturbed baseline rollout subtraction over physical duration $\Delta t$, OrbitCell unifies five virtual-cell task families within a single biological coordinate space:
 
@@ -86,12 +88,16 @@ $env:ORBITCELL_API_KEY = "<YOUR_API_KEY>"
   - `protein`: `148`-feature CITE-seq / ADT panel (`140` canonical human surface epitopes plus `4` IgG isotype control slots and HLA alias slots; common antibody suffixes such as `_TotalSeqA/B/C`, `_AbSeq`, `_ADT` and aliases like `PD-1 -> CD279`, `PD-L1 -> CD274`, `CD8a -> CD8` are mapped automatically).
   - `atac`: `116,490` human consensus GRCh38 peaks (`chr1:10000-10500` or `chr1-10000-10500`).
 - **Cloud Action & Retrieval Catalogs**:
-  - Forward `predict` / `trajectory`: `19,021` unique CRISPRi targets, `18,966` unique CRISPRa targets, `91` human cytokines/ligands, `3,474` named clinical and tool small molecules (`15,772` synonyms), arbitrary custom `SMILES` structures with `dose_uM`, and `neutral` baseline drift.
+  - Forward `predict` / `trajectory`: `19,021` unique CRISPRi targets, `18,966` unique CRISPRa targets, `91` human cytokines/ligands, `3,484` named clinical and tool small molecules (`15,800` synonyms), arbitrary custom `SMILES` structures with `dose_uM`, and `neutral` baseline drift.
   - Inverse `retrieve` spaces (deduplicated cloud catalogs): `drugs` (`392` core compounds), `cytokines` (`91` ligands), `crispri_genes` (`19,021` unique coding/regulatory genes), `crispra_genes` (`18,966` genes), or `all`.
-- **Supported Local Data Formats**: AnnData `.h5ad`, Cell Ranger 10x `.h5` (native reader, `scanpy` not required), 10x `.mtx` directories, MuData `.h5mu`, `.csv`/`.tsv[.gz]` (rows = cells, columns = features), in-memory `AnnData` / `pandas.DataFrame`, and `5` built-in human cell baselines (`jurkat`, `k562`, `hepg2`, `rpe1`, `pbmc`).
+- **Supported Local Data Formats**: AnnData `.h5ad`, Cell Ranger 10x `.h5` (native reader, `scanpy` not required), 10x `.mtx` directories (full Unicode/non-ASCII path support on Windows/macOS/Linux), MuData `.h5mu`, `.csv`/`.tsv[.gz]` (rows = cells, columns = features), in-memory `AnnData` / `pandas.DataFrame`, and `5` built-in human cell baselines (`jurkat`, `k562`, `hepg2`, `rpe1`, `pbmc`).
+- **Minimum Mapped Features**: Inputs must match at least **`>= 50` canonical features** for `mrna` or `atac` (and **`>= 10` surface antigens** for `protein`; in `retrieve`, starting and target matrices must share `>= 50` canonical genes). Targeted panels below these thresholds return `HTTP 422`.
 - **Non-Negative Matrix & Pseudobulk Rule**:
   - Pass **raw integer UMI counts** or **non-negative normalized profiles** (`log1p(CP10k)` for mRNA; non-negative Seurat CLR for surface ADT). Do **not** pass z-scored matrices containing negative values (`scanpy.pp.scale`).
   - OrbitCell operates on the single-cell expectation scale $\mathbb{E}[\log(1 + \mathrm{CP10k}_{\mathrm{sc}})]$. Due to Jensen's inequality, summing integer UMIs across cells before `log1p(CP10k)` inflates moderate-abundance genes; pass raw single-cell files with `groupby="cell_type"` (or call `orbitcell.make_pseudobulk(adata, groupby="cell_type")`) so single-cell full-transcriptome `log1p(CP10k)` precedes group averaging. Pre-summed bulk/pseudobulk UMI tables are automatically calibrated when `normalize="auto"`.
+- **Adaptive Chunking & Cross-Platform Clustering**:
+  - `predict`, `impute`, and `embed` automatically scale request batch sizes (`chunk_size`) by both input and target feature dimensions (`32` cells/batch for whole-transcriptome `embed` and `mrna -> protein`, `16` for whole-transcriptome `predict`, `6` for `protein -> mrna`, `4` for `-> atac`, and `128` for `<= 4,096`-feature panels) to prevent gateway timeouts.
+  - When performing joint unsupervised clustering across distinct sequencing chemistries (e.g., `10x Chromium v2` vs. `10x v3`), applying lightweight Harmony integration on top of `obsm["X_orbitcell"]` is recommended.
 
 ---
 
@@ -191,12 +197,13 @@ Run `orbitcell <subcommand> -h` for full parameter descriptions.
 ## 6. Citation
 
 ```bibtex
-@article{zhang2026orbitcell,
-  title   = {OrbitCell: A Unified Multi-Omics Cellular World Model},
-  author  = {Zhang, Cheng and Wen, Shuai and Li, Shihong and Chen, Xiaowei and Chen, Runsheng},
-  journal = {OrbitCell Technical Report},
-  year    = {2026},
-  url     = {https://github.com/lanbai212/OrbitCell}
+@techreport{zhang2026orbitcell,
+  title       = {OrbitCell: A Unified Multi-Omics Cellular World Model},
+  author      = {Zhang, Cheng and Wen, Shuai and Li, Shihong and Chen, Xiaowei and Chen, Runsheng},
+  institution = {Zenodo},
+  year        = {2026},
+  doi         = {10.5281/zenodo.24947912},
+  url         = {https://doi.org/10.5281/zenodo.24947912}
 }
 ```
 
