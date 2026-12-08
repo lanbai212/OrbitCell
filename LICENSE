@@ -1,0 +1,17 @@
+OrbitCell Technical Benchmark Release & Official Client Usage Terms
+Copyright (c) 2026 Cheng Zhang. All Rights Reserved.
+
+1. Scope of This Repository
+This repository is published solely to disclose the empirical benchmark performance of OrbitCell (see OrbitCell_Paper.pdf) and to distribute the official front-end Python SDK and command-line client wheel (orbitcell-0.1.0-py3-none-any.whl) for connecting to the official OrbitCell cloud inference service (https://api.orbitcell.cn), which deploys the OrbitCell Lightweight Edition for academic and non-commercial research.
+
+2. Client Package Authorization
+Users are granted a free, non-exclusive, non-transferable license to download, install, and execute orbitcell-0.1.0-py3-none-any.whl for the purpose of submitting authorized academic and non-commercial research queries to the official OrbitCell cloud API.
+
+3. Reservation of Proprietary Rights
+OrbitCell is a proprietary closed-weight commercial system. All intellectual property rights in the OrbitCell model architecture, pretrained parameter weights, training pipelines, pharmacological knowledge base, and server-side inference software are exclusively owned and reserved by Cheng Zhang. No license or right to the underlying model weights or server software is granted hereunder.
+
+4. Restrictions on Distillation and Commercial Use
+Users shall not:
+(a) use predictions, embeddings, trajectories, or rankings returned by the OrbitCell API to train, distill, fine-tune, or benchmark-align competing third-party cellular or biological models (including via knowledge distillation or synthetic data generation);
+(b) reverse-engineer, probe, scrape, or attempt to extract internal model parameters or server mechanisms; or
+(c) sublicense, resell, or redistribute API keys or commercial access to the OrbitCell service without a separate written commercial license from Cheng Zhang (chengzhang212@163.com).
