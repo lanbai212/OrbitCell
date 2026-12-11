@@ -17,6 +17,13 @@
 > - **Public Cloud Service (`https://api.orbitcell.cn`)**: Deploys the **OrbitCell Lightweight Edition**, optimized for low-latency interactive inference and academic/non-commercial research exploration.
 > - **Flagship Model & Commercial Licensing**: For full-scale flagship model access, dedicated enterprise deployment, or commercial licensing, contact **Cheng Zhang** (`chengzhang212@163.com`).
 
+> **Cloud Service Update — Optimized Lightweight Edition (+20%–30% over Preprint Baseline)**
+> We have deployed a major optimization update to the **OrbitCell Lightweight Edition** on `https://api.orbitcell.cn`. While maintaining interactive latency, the live cloud engine delivers **20%–30% zero-shot performance gains** across core tasks relative to the initial preprint baseline in [`OrbitCell_Paper.pdf`](./OrbitCell_Paper.pdf):
+> - **+30.1%** *PDCorr* on paralog-free *de novo* genetic targets and **+27.8%** exact synergistic gene-pair discovery (`ExactPair@5`) across `179.8M` candidate pairs;
+> - **+22.0%** median per-protein correlation on `mRNA -> surface protein` cross-omics imputation and **-24.8%** single-cell distribution error (`MMD`) on acute immune trajectories;
+> - **+19.4%** clustering `ARI` across held-out multi-donor human single-cell atlases;
+> - **59× expanded multi-dose chemical virtual screening** (`23,000+` bioactive small molecules × `5` molar concentrations = `115,000+` compound-dose perturbations), custom user `SMILES` library screening, and zero-shot human protein target deconvolution (`predicted_targets`).
+
 ---
 
 ## Benchmark Summary (Single Frozen Checkpoint, Zero-Shot)
@@ -39,16 +46,16 @@ Full protocols, 16 public benchmarks, and statistical comparisons against 20+ fo
 
 Requires **Python >= 3.9** on Windows, macOS, or Linux (all model inference runs on cloud GPUs; no local GPU is required).
 
-Install directly from GitHub in one command:
+Install directly from GitHub in one command (add `--upgrade --force-reinstall` to update an existing installation to the latest client features):
 
 ```bash
-pip install https://github.com/lanbai212/OrbitCell/raw/main/orbitcell-0.1.0-py3-none-any.whl
+pip install --upgrade --force-reinstall https://github.com/lanbai212/OrbitCell/raw/main/orbitcell-0.1.0-py3-none-any.whl
 ```
 
-Or install from a local copy of the wheel:
+Or install / upgrade from a local copy of the wheel:
 
 ```bash
-pip install orbitcell-0.1.0-py3-none-any.whl
+pip install --upgrade --force-reinstall orbitcell-0.1.0-py3-none-any.whl
 # Optional: enable MuData (.h5mu) multimodal file input
 pip install mudata
 ```
@@ -123,27 +130,48 @@ summary = json.loads(pred.uns["orbitcell_summary_json"])
 print("Top downregulated:", summary["top_downregulated"][:5])
 save_h5ad(pred, "pred_myc.h5ad")
 
-# Custom novel molecule via SMILES + cytokine combination on local single-cell data:
-# pred_combo = client.predict(
-#     actions=[
-#         {"type": "drug", "smiles": "CC(=O)Oc1ccccc1C(=O)O", "dose_uM": 5.0},
-#         {"type": "cytokine", "name": "IFN-beta"},
-#     ],
-#     input_data="my_pbmc.h5",
-#     groupby="cell_type",
-#     hours=12.0,
-# )
+# 1B. Novel molecule prediction via SMILES + zero-shot human target deconvolution
+pred_mol = client.predict(
+    actions=[{"type": "drug", "smiles": "N#CC[C@H](C1CCCC1)n1cc(-c2ncnc3[nH]ccc23)cn1", "dose_uM": 1.0}],
+    preset="pbmc",
+    hours=24.0,
+)
+mol_summary = json.loads(pred_mol.uns["orbitcell_summary_json"])
+print("Predicted human targets:", mol_summary["actions"][0]["predicted_targets"])
 
-# 2. Inverse Target & Compound Discovery
+# 2. Inverse Target & Compound Discovery (cytokines / drugs / whole-exome CRISPR / 23k+ chem_library / custom SMILES)
 ret = client.retrieve(
     preset="pbmc",                   # Or pass input_data="disease.h5ad", target_data="healthy.h5ad"
     target_gene_deltas={"IFIT1": 3.5, "ISG15": 3.2, "MX1": 2.8, "OAS1": 2.5, "CXCL10": 3.0},
-    candidate_space="cytokines",     # "drugs" | "cytokines" | "crispri_genes" | "crispra_genes" | "all"
+    candidate_space="cytokines",     # "drugs" | "chem_library" | "cytokines" | "crispri_genes" | "crispra_genes" | "all"
     search_depth=91,
     top_k=5,
 )
 for row in ret["candidates"]:
     print(f"Rank {row['rank']:2d} | {row['name']:15s} | score={row['score']:.4f}")
+
+# 2B. Multi-dose virtual screening across 23,000+ bioactive compounds (0.05–10 uM, 115,000+ perturbations)
+# screen = client.retrieve(
+#     input_data="disease.h5ad",
+#     target_data="healthy.h5ad",
+#     groupby="cell_type",
+#     target_groupby="cell_type",
+#     candidate_space="chem_library",
+#     search_depth=128,
+#     top_k=20,
+# )
+# Each hit includes: rank, name, smiles, optimal_dose_uM, predicted_target, viability, pearson, score
+
+# 2C. Screen your own proprietary SMILES list on-the-fly across 5 doses
+# custom_screen = client.retrieve(
+#     preset="hepg2",
+#     target_gene_deltas={"MYC": -2.0, "CCND1": -1.5},
+#     candidate_smiles=[
+#         {"name": "Lead_A", "smiles": "CC(=O)Oc1ccccc1C(=O)O"},
+#         {"name": "Lead_B", "smiles": "Cn1cnc2c1c(=O)n(C)c(=O)n2C"},
+#     ],
+#     top_k=10,
+# )
 
 # 3. Continuous Physical-Time Trajectory Forecasting (0-240 h)
 traj = client.trajectory(
@@ -172,13 +200,14 @@ orbitcell login
 orbitcell health
 orbitcell presets
 
-# 1. Perturbation prediction
+# 1. Perturbation prediction (named gene/drug/cytokine or custom SMILES at molar dose_uM)
 orbitcell predict --preset jurkat --action crispri:MYC --hours 24 -o out_pred
+orbitcell predict --preset pbmc --action "smiles:CC(=O)Oc1ccccc1C(=O)O:5.0" --hours 24 -o out_mol
 orbitcell predict -i ctrl_sc.h5ad --groupby cell_type --action cytokine:IFN-beta --hours 6 -o out_ifnb
 
 # 2. Inverse Target / Drug / 23k+ Compound Library Virtual Screening
 orbitcell retrieve --preset pbmc --target-deltas IFIT1=3.5,ISG15=3.2,MX1=2.8 --space cytokines -o hits.csv
-orbitcell retrieve -i disease.h5ad --target-file healthy.h5ad --space chem_library --search-depth 128 -o compound_hits.csv
+orbitcell retrieve -i disease.h5ad --groupby cell_type --target-file healthy.h5ad --target-groupby cell_type --space chem_library --search-depth 128 --top-k 50 -o compound_hits.csv
 orbitcell retrieve --preset hepg2 --target-deltas MYC=-2.0,CCND1=-1.5 --smiles-file my_compounds.smi -o custom_smiles_hits.csv
 
 # 3. Multi-timepoint trajectory forecasting
@@ -191,6 +220,9 @@ orbitcell impute -i my_pbmc.h5 --source-modality mrna --target-modality protein 
 orbitcell embed -i my_pbmc.h5 -o embedded_pbmc.h5ad
 ```
 
+- **`--smiles-file` Supported Formats**: `.csv` / `.tsv` (with a `smiles` column and optional `name` / `id` column), `.smi` / `.txt` (`SMILES [compound_name]` per line), or `.json` (`["SMILES", ...]` or `[{"name": "...", "smiles": "..."}, ...]`).
+- **Chemical Screening Output Columns (`.csv`)**: `rank, name, type, score, optimal_dose_uM, viability, pearson, predicted_target, smiles`.
+
 Run `orbitcell <subcommand> -h` for full parameter descriptions.
 
 ---
@@ -199,18 +231,28 @@ Run `orbitcell <subcommand> -h` for full parameter descriptions.
 
 Ready-to-run, checkpoint-resumable batch utilities are included under [`scripts/`](./scripts):
 
-1. **[`scripts/batch_compound_screen.py`](./scripts/batch_compound_screen.py)** — Virtual screening against either the cloud `23,000+` compound library (`--space chem_library`) or arbitrarily large local `.csv`/`.tsv`/`.smi`/`.json` `SMILES` libraries (`--smiles-file`, auto-chunked with resume checkpointing, optimal dose estimation, target deconvolution, and optional `--export-top-h5ad K` lead transcriptome export):
+1. **[`scripts/batch_compound_screen.py`](./scripts/batch_compound_screen.py)** — High-throughput virtual screening against either the cloud `23,000+` compound library (`--space chem_library`) or arbitrarily large local `.csv`/`.tsv`/`.smi`/`.json` `SMILES` libraries (`--smiles-file`):
+   - Automatically splits large local libraries into chunks (`--chunk-molecules 5000`), saves progress to `screen_checkpoint.json` (re-running the same command resumes from unfinished chunks), performs global cross-chunk ranking, and supports `--export-top-h5ad K` to export full predicted `.h5ad` transcriptomes for the top `K` lead hits.
    ```bash
    python scripts/batch_compound_screen.py --preset pbmc --target-deltas "TNF=-2.5,IL6=-2.0" --space chem_library -o out_screen
-   python scripts/batch_compound_screen.py -i disease.h5ad --groupby cell_type --target-file healthy.h5ad --target-groupby cell_type --smiles-file custom_library.csv -o out_custom
+   python scripts/batch_compound_screen.py -i disease.h5ad --groupby cell_type --target-file healthy.h5ad --target-groupby cell_type --smiles-file custom_library.csv --chunk-molecules 5000 --export-top-h5ad 5 -o out_custom
    ```
-2. **[`scripts/batch_perturbation_sweep.py`](./scripts/batch_perturbation_sweep.py)** — Multi-compound / multi-dose / combinatorial forward perturbation sweep from a `.csv`/`.tsv` manifest (`sweep_checkpoint.jsonl` resume, pre-normalizes input data once, exports `sweep_summary.csv` with `viability_mean`, `predicted_targets`, and top DEGs):
+2. **[`scripts/batch_perturbation_sweep.py`](./scripts/batch_perturbation_sweep.py)** — Multi-compound / multi-dose / combinatorial forward perturbation sweep from a `.csv` or `.tsv` manifest:
+   - Pre-normalizes the local single-cell dataset **once**, streams each condition with line-by-line resume logging (`sweep_checkpoint.jsonl`), exports `sweep_summary.csv` (`delta_l2`, `viability_mean`, `predicted_targets`, top up/down DEGs), and optionally saves per-condition `.h5ad` files (`--save-h5ad`).
+   - Minimal `conditions.csv` manifest example:
+     ```csv
+     condition_id,action,action_2,hours
+     c1_pirf,drug:Pirfenidone:5.0,,24
+     c2_combo,smiles:CC(=O)Oc1ccccc1C(=O)O:5.0,cytokine:IFN-beta,12
+     c3_myc,crispri:MYC,,72
+     ```
    ```bash
-   python scripts/batch_perturbation_sweep.py -i ctrl_sc.h5ad --groupby cell_type --manifest conditions.csv -o out_sweep
+   python scripts/batch_perturbation_sweep.py -i ctrl_sc.h5ad --groupby cell_type --manifest conditions.csv --save-h5ad -o out_sweep
    ```
-3. **[`scripts/batch_folder_pipeline.py`](./scripts/batch_folder_pipeline.py)** — Cohort folder batch runner for `embed` and/or `impute` across directories of `.h5ad`, `10x .h5`, and `10x .mtx` samples with failure isolation and optional `--merge-embeddings`:
+3. **[`scripts/batch_folder_pipeline.py`](./scripts/batch_folder_pipeline.py)** — Cohort folder batch runner for `embed`, `impute`, or `both` across directories of `.h5ad`, `10x .h5`, and `10x .mtx` samples with per-sample failure isolation (`pipeline_errors.jsonl`), checkpoint resume (`pipeline_checkpoint.json`), and optional `--merge-embeddings` to concatenate all sample `384`-D embeddings into `merged_embedded.h5ad`:
    ```bash
    python scripts/batch_folder_pipeline.py -i ./patient_samples --task embed --merge-embeddings -o ./cohort_embedded
+   python scripts/batch_folder_pipeline.py -i ./scrna_samples --task impute --source-modality mrna --target-modality protein -o ./cohort_protein
    ```
 
 ---
