@@ -88,8 +88,8 @@ $env:ORBITCELL_API_KEY = "<YOUR_API_KEY>"
   - `protein`: `148`-feature CITE-seq / ADT panel (`140` canonical human surface epitopes plus `4` IgG isotype control slots and HLA alias slots; common antibody suffixes such as `_TotalSeqA/B/C`, `_AbSeq`, `_ADT` and aliases like `PD-1 -> CD279`, `PD-L1 -> CD274`, `CD8a -> CD8` are mapped automatically).
   - `atac`: `116,490` human consensus GRCh38 peaks (`chr1:10000-10500` or `chr1-10000-10500`).
 - **Cloud Action & Retrieval Catalogs**:
-  - Forward `predict` / `trajectory`: `19,021` unique CRISPRi targets, `18,966` unique CRISPRa targets, `91` human cytokines/ligands, `3,484` named clinical and tool small molecules (`15,800` synonyms), arbitrary custom `SMILES` structures with `dose_uM`, and `neutral` baseline drift.
-  - Inverse `retrieve` spaces (deduplicated cloud catalogs): `drugs` (`392` core compounds), `cytokines` (`91` ligands), `crispri_genes` (`19,021` unique coding/regulatory genes), `crispra_genes` (`18,966` genes), or `all`.
+  - Forward `predict` / `trajectory`: `19,021` unique CRISPRi targets, `18,966` unique CRISPRa targets, `91` human cytokines/ligands, `3,484` named clinical and tool small molecules (`15,800` synonyms), arbitrary custom `SMILES` structures with `dose_uM` (automatically returning top-5 zero-shot predicted human protein targets in `actions[i]["predicted_targets"]`), and `neutral` baseline drift.
+  - Inverse `retrieve` spaces (deduplicated cloud catalogs): `drugs` (`392` core compounds), `chem_library` (`23,000+` clinical and bioactive small molecules screened across `5` molar concentrations `0.05–10 µM` with predicted optimal dose and primary human target), custom `candidate_smiles` / `--smiles-file` user compound libraries, `cytokines` (`91` ligands), `crispri_genes` (`19,021` unique coding/regulatory genes), `crispra_genes` (`18,966` genes), or `all`.
 - **Supported Local Data Formats**: AnnData `.h5ad`, Cell Ranger 10x `.h5` (native reader, `scanpy` not required), 10x `.mtx` directories (full Unicode/non-ASCII path support on Windows/macOS/Linux), MuData `.h5mu`, `.csv`/`.tsv[.gz]` (rows = cells, columns = features), in-memory `AnnData` / `pandas.DataFrame`, and `5` built-in human cell baselines (`jurkat`, `k562`, `hepg2`, `rpe1`, `pbmc`).
 - **Minimum Mapped Features**: Inputs must match at least **`>= 50` canonical features** for `mrna` or `atac` (and **`>= 10` surface antigens** for `protein`; in `retrieve`, starting and target matrices must share `>= 50` canonical genes). Targeted panels below these thresholds return `HTTP 422`.
 - **Non-Negative Matrix & Pseudobulk Rule**:
@@ -176,9 +176,10 @@ orbitcell presets
 orbitcell predict --preset jurkat --action crispri:MYC --hours 24 -o out_pred
 orbitcell predict -i ctrl_sc.h5ad --groupby cell_type --action cytokine:IFN-beta --hours 6 -o out_ifnb
 
-# 2. Inverse target / drug discovery
+# 2. Inverse Target / Drug / 23k+ Compound Library Virtual Screening
 orbitcell retrieve --preset pbmc --target-deltas IFIT1=3.5,ISG15=3.2,MX1=2.8 --space cytokines -o hits.csv
-orbitcell retrieve -i disease.h5ad --target-file healthy.h5ad --space drugs --search-depth 128 -o drug_hits.csv
+orbitcell retrieve -i disease.h5ad --target-file healthy.h5ad --space chem_library --search-depth 128 -o compound_hits.csv
+orbitcell retrieve --preset hepg2 --target-deltas MYC=-2.0,CCND1=-1.5 --smiles-file my_compounds.smi -o custom_smiles_hits.csv
 
 # 3. Multi-timepoint trajectory forecasting
 orbitcell trajectory --preset pbmc --hours 0,6,12,24,48,72 --action cytokine:IFN-beta -o out_traj
@@ -194,7 +195,27 @@ Run `orbitcell <subcommand> -h` for full parameter descriptions.
 
 ---
 
-## 6. Citation
+## 6. High-Throughput Batch-Processing Scripts (`scripts/`)
+
+Ready-to-run, checkpoint-resumable batch utilities are included under [`scripts/`](./scripts):
+
+1. **[`scripts/batch_compound_screen.py`](./scripts/batch_compound_screen.py)** — Virtual screening against either the cloud `23,000+` compound library (`--space chem_library`) or arbitrarily large local `.csv`/`.tsv`/`.smi`/`.json` `SMILES` libraries (`--smiles-file`, auto-chunked with resume checkpointing, optimal dose estimation, target deconvolution, and optional `--export-top-h5ad K` lead transcriptome export):
+   ```bash
+   python scripts/batch_compound_screen.py --preset pbmc --target-deltas "TNF=-2.5,IL6=-2.0" --space chem_library -o out_screen
+   python scripts/batch_compound_screen.py -i disease.h5ad --groupby cell_type --target-file healthy.h5ad --target-groupby cell_type --smiles-file custom_library.csv -o out_custom
+   ```
+2. **[`scripts/batch_perturbation_sweep.py`](./scripts/batch_perturbation_sweep.py)** — Multi-compound / multi-dose / combinatorial forward perturbation sweep from a `.csv`/`.tsv` manifest (`sweep_checkpoint.jsonl` resume, pre-normalizes input data once, exports `sweep_summary.csv` with `viability_mean`, `predicted_targets`, and top DEGs):
+   ```bash
+   python scripts/batch_perturbation_sweep.py -i ctrl_sc.h5ad --groupby cell_type --manifest conditions.csv -o out_sweep
+   ```
+3. **[`scripts/batch_folder_pipeline.py`](./scripts/batch_folder_pipeline.py)** — Cohort folder batch runner for `embed` and/or `impute` across directories of `.h5ad`, `10x .h5`, and `10x .mtx` samples with failure isolation and optional `--merge-embeddings`:
+   ```bash
+   python scripts/batch_folder_pipeline.py -i ./patient_samples --task embed --merge-embeddings -o ./cohort_embedded
+   ```
+
+---
+
+## 7. Citation
 
 ```bibtex
 @techreport{zhang2026orbitcell,
