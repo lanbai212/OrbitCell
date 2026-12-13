@@ -125,7 +125,7 @@ pred = client.predict(
     preset="jurkat",                 # Or pass input_data="my_cells.h5ad", groupby="cell_type"
     hours=24.0,
 )
-# pred.X -> predicted log1p(CP10k) | pred.layers["delta"] -> causal shift | pred.obs["viability"] -> survival
+# pred.X -> predicted log1p(CP10k) | pred.layers["delta"] -> causal shift | pred.obs["viability"] -> relative viability score (0.5 = neutral baseline)
 summary = json.loads(pred.uns["orbitcell_summary_json"])
 print("Top downregulated:", summary["top_downregulated"][:5])
 save_h5ad(pred, "pred_myc.h5ad")

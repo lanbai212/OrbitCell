@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "OrbitCell: A Unified Multi-Omics Cellular World Model"
+authors:
+  - family-names: "Zhang"
+    given-names: "Cheng"
+  - family-names: "Wen"
+    given-names: "Shuai"
+  - family-names: "Li"
+    given-names: "Shihong"
+  - family-names: "Chen"
+    given-names: "Xiaowei"
+  - family-names: "Chen"
+    given-names: "Runsheng"
+year: 2026
+doi: "10.5281/zenodo.24947912"
