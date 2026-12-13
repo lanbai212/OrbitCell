@@ -3,11 +3,12 @@
 
 Reads a `.csv` or `.tsv` manifest of perturbation conditions (named drugs, novel SMILES, multi-dose titrations,
 CRISPRi/CRISPRa edits, cytokines, or dual combinations), pre-normalizes the input single-cell matrix ONCE,
-streams each condition with automatic checkpoint resume (`sweep_checkpoint.jsonl`), and exports a consolidated
-`sweep_summary.csv` (including predicted virtual targets, viability, and top DEGs) plus optional `.h5ad` files.
+streams each condition with configuration-bound checkpoint resume (`sweep_checkpoint.jsonl`), and exports
+a consolidated `sweep_summary.csv` (including predicted virtual targets, relative viability score, and top DEGs)
+plus optional per-condition `.h5ad` files.
 
 Manifest CSV columns (flexible):
-  - `condition_id` (optional): unique row label
+  - `condition_id` (optional): unique row label (auto-disambiguated if repeated)
   - `action` (CLI shorthand, e.g. `drug:Pirfenidone:10.0` or `smiles:CC(=O)Oc1ccccc1C(=O)O:5.0` or `crispri:MYC`), OR
     explicit columns: `type`, `name` (or `target`), `smiles`, `dose_uM`
   - `action_2` (optional): second simultaneous perturbation for combination sweeps (e.g. `cytokine:TGF-beta1`)
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 from pathlib import Path
 import time
@@ -29,6 +31,11 @@ from typing import Any
 
 from orbitcell import OrbitCellClient, save_h5ad
 from orbitcell.cli import _parse_action_spec
+
+
+def _safe_filename(label: str) -> str:
+    cleaned = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in label).strip("_")
+    return cleaned or "cond"
 
 
 def _parse_manifest(path: Path, default_hours: float, default_dose: float) -> list[dict[str, Any]]:
@@ -42,9 +49,27 @@ def _parse_manifest(path: Path, default_hours: float, default_dose: float) -> li
         raise ValueError(f"Manifest {path} contains 0 rows.")
 
     tasks: list[dict[str, Any]] = []
+    used_cids: set[str] = set()
+    used_safe_files: set[str] = set()
+
     for idx, raw in enumerate(rows):
         row = {str(k).strip().lower(): str(v).strip() for k, v in raw.items() if k is not None and v is not None}
-        cid = row.get("condition_id") or row.get("id") or f"cond_{idx + 1:04d}"
+        base_cid = row.get("condition_id") or row.get("id") or f"cond_{idx + 1:04d}"
+        cid = base_cid
+        dup_n = 2
+        while cid in used_cids:
+            cid = f"{base_cid}_{dup_n}"
+            dup_n += 1
+        used_cids.add(cid)
+
+        base_safe = _safe_filename(cid)
+        safe_file = base_safe
+        f_dup = 2
+        while safe_file.lower() in used_safe_files:
+            safe_file = f"{base_safe}_{f_dup}"
+            f_dup += 1
+        used_safe_files.add(safe_file.lower())
+
         hrs = float(row["hours"]) if row.get("hours") else float(default_hours)
 
         actions: list[dict[str, Any]] = []
@@ -68,7 +93,7 @@ def _parse_manifest(path: Path, default_hours: float, default_dose: float) -> li
         if row.get("action_2"):
             actions.append(_parse_action_spec(row["action_2"], default_dose=default_dose))
 
-        tasks.append({"condition_id": cid, "actions": actions, "hours": hrs})
+        tasks.append({"condition_id": cid, "file_stem": safe_file, "actions": actions, "hours": hrs})
     return tasks
 
 
@@ -78,6 +103,23 @@ def _format_action_label(act: dict[str, Any]) -> str:
     if "dose_uM" in act:
         return f"{t}:{nm}@{act['dose_uM']}uM"
     return f"{t}:{nm}"
+
+
+def _row_signature(task: dict[str, Any], args: argparse.Namespace) -> str:
+    in_p = str(Path(args.input).resolve()) if args.input else ""
+    payload = {
+        "input": in_p,
+        "preset": args.preset or "",
+        "groupby": args.groupby or "",
+        "pseudobulk": bool(args.pseudobulk),
+        "reference_mode": str(args.reference_mode),
+        "normalize": str(args.normalize),
+        "top_k": int(args.top_k),
+        "actions": task["actions"],
+        "hours": float(task["hours"]),
+    }
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:20]
 
 
 def main() -> int:
@@ -109,14 +151,21 @@ def main() -> int:
     ckpt_jsonl = out_dir / "sweep_checkpoint.jsonl"
     err_jsonl = out_dir / "sweep_errors.jsonl"
 
-    done_map: dict[str, dict[str, Any]] = {}
-    if ckpt_jsonl.exists():
+    done_map: dict[tuple[str, str], dict[str, Any]] = {}
+    if ckpt_jsonl.is_file():
         for ln in ckpt_jsonl.read_text(encoding="utf-8").splitlines():
-            if ln.strip():
+            if not ln.strip():
+                continue
+            try:
                 rec = json.loads(ln)
-                done_map[str(rec["condition_id"])] = rec
+            except Exception:
+                continue
+            if isinstance(rec, dict) and rec.get("condition_id") and rec.get("_sig"):
+                done_map[(str(rec["condition_id"]), str(rec["_sig"]))] = rec
 
     gb: str | bool | None = True if args.pseudobulk else args.groupby
+    ordered_rows: list[dict[str, Any]] = []
+
     with OrbitCellClient(args.api_url, args.api_key, timeout_s=args.timeout) as client:
         basal_in: Any = args.input
         if args.input is not None:
@@ -128,9 +177,14 @@ def main() -> int:
 
         for idx, task in enumerate(tasks, start=1):
             cid = task["condition_id"]
-            if cid in done_map:
+            row_sig = _row_signature(task, args)
+            h5_out_p = h5_dir / f"{task['file_stem']}.h5ad"
+            cached = done_map.get((cid, row_sig))
+            if cached is not None and (not args.save_h5ad or h5_out_p.is_file()):
+                ordered_rows.append(cached)
                 print(f"[{idx}/{len(tasks)}] {cid}: resumed from checkpoint.", flush=True)
                 continue
+
             t_s = time.perf_counter()
             try:
                 res = client.predict(
@@ -145,8 +199,7 @@ def main() -> int:
                     groupby=None,
                 )
                 if args.save_h5ad:
-                    safe_cid = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in cid)
-                    save_h5ad(res, h5_dir / f"{safe_cid}.h5ad")
+                    save_h5ad(res, h5_out_p)
                     summary_obj = json.loads(res.uns["orbitcell_summary_json"])
                 else:
                     assert isinstance(res, dict)
@@ -164,6 +217,7 @@ def main() -> int:
 
                 rec_out = {
                     "condition_id": cid,
+                    "_sig": row_sig,
                     "action_1": _format_action_label(res_acts[0]) if len(res_acts) >= 1 else "",
                     "action_2": _format_action_label(res_acts[1]) if len(res_acts) >= 2 else "",
                     "hours": float(task["hours"]),
@@ -174,7 +228,8 @@ def main() -> int:
                     "top_upregulated": up5,
                     "top_downregulated": dn5,
                 }
-                done_map[cid] = rec_out
+                done_map[(cid, row_sig)] = rec_out
+                ordered_rows.append(rec_out)
                 with ckpt_jsonl.open("a", encoding="utf-8") as cf:
                     cf.write(json.dumps(rec_out, ensure_ascii=False) + "\n")
                 print(
@@ -201,7 +256,6 @@ def main() -> int:
         "top_upregulated",
         "top_downregulated",
     ]
-    ordered_rows = [done_map[t["condition_id"]] for t in tasks if t["condition_id"] in done_map]
     with summary_csv.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()

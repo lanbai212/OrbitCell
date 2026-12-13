@@ -1,16 +1,44 @@
 cff-version: 1.2.0
-message: "If you use this software, please cite it as below."
+message: "If you use OrbitCell in your research, please cite it using the metadata below."
+type: software
 title: "OrbitCell: A Unified Multi-Omics Cellular World Model"
 authors:
   - family-names: "Zhang"
     given-names: "Cheng"
+    affiliation: "Institute of Biophysics, Chinese Academy of Sciences"
   - family-names: "Wen"
     given-names: "Shuai"
+    affiliation: "Zhongshan School of Medicine, Sun Yat-sen University"
   - family-names: "Li"
     given-names: "Shihong"
+    affiliation: "Yong Loo Lin School of Medicine, National University of Singapore"
   - family-names: "Chen"
     given-names: "Xiaowei"
+    affiliation: "Institute of Biophysics, Chinese Academy of Sciences"
   - family-names: "Chen"
     given-names: "Runsheng"
-year: 2026
+    affiliation: "Institute of Biophysics, Chinese Academy of Sciences"
+date-released: "2026-12-08"
 doi: "10.5281/zenodo.24947912"
+url: "https://doi.org/10.5281/zenodo.24947912"
+repository-code: "https://github.com/lanbai212/OrbitCell"
+preferred-citation:
+  type: report
+  title: "OrbitCell: A Unified Multi-Omics Cellular World Model"
+  authors:
+    - family-names: "Zhang"
+      given-names: "Cheng"
+    - family-names: "Wen"
+      given-names: "Shuai"
+    - family-names: "Li"
+      given-names: "Shihong"
+    - family-names: "Chen"
+      given-names: "Xiaowei"
+    - family-names: "Chen"
+      given-names: "Runsheng"
+  institution:
+    name: "Zenodo"
+  year: 2026
+  date-published: "2026-12-08"
+  doi: "10.5281/zenodo.24947912"
+  url: "https://doi.org/10.5281/zenodo.24947912"

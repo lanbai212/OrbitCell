@@ -4,8 +4,9 @@
 Supports two screening modes:
   1. Cloud 23,000+ bioactive compound library (`--space chem_library`, 5 doses per molecule).
   2. Arbitrarily large local custom SMILES files (`.csv`, `.tsv`, `.smi`, `.json` via `--smiles-file`),
-     automatically chunked with checkpoint resume (`checkpoint.json`) and global cross-chunk ranking,
-     plus optional `--export-top-h5ad K` full transcriptome forward predictions for top lead compounds.
+     automatically chunked with configuration-bound checkpoint resume (`screen_checkpoint.json`)
+     and global cross-chunk ranking, plus optional `--export-top-h5ad K` forward transcriptome predictions
+     for top lead compounds.
 
 Examples:
   python scripts/batch_compound_screen.py --preset pbmc --target-deltas "TNF=-2.5,IL6=-2.0,IL1B=-2.0" --space chem_library -o out_screen
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 from pathlib import Path
 import time
@@ -44,6 +46,36 @@ def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
             writer.writerow(r)
 
 
+def _compute_screen_signature(
+    *,
+    mols: list[Any],
+    chunk_sz: int,
+    per_chunk_k: int,
+    args: argparse.Namespace,
+    deltas: dict[str, float] | None,
+) -> str:
+    in_p = str(Path(args.input).resolve()) if args.input else ""
+    tg_p = str(Path(args.target_file).resolve()) if args.target_file else ""
+    payload = {
+        "mols": mols,
+        "chunk_sz": chunk_sz,
+        "per_chunk_k": per_chunk_k,
+        "input": in_p,
+        "preset": args.preset or "",
+        "groupby": args.groupby or "",
+        "pseudobulk": bool(args.pseudobulk),
+        "target_file": tg_p,
+        "target_groupby": args.target_groupby or "",
+        "target_pseudobulk": bool(args.target_pseudobulk),
+        "deltas": deltas or {},
+        "search_depth": int(args.search_depth),
+        "viability_floor": float(args.viability_floor),
+        "normalize": str(args.normalize),
+    }
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:24]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="OrbitCell Batch Compound Virtual Screening (Cloud 23k+ or Local SMILES Library)")
     ap.add_argument("-i", "--input", default=None, help="Starting basal single-cell/pseudobulk file (.h5ad, 10x .h5, .mtx, .csv/.tsv)")
@@ -58,7 +90,7 @@ def main() -> int:
     ap.add_argument("--smiles-file", default=None, help="Local .csv/.tsv/.smi/.json file of custom SMILES molecules to screen")
     ap.add_argument("--chunk-molecules", type=int, default=5000, help="Molecules per request chunk for large --smiles-file libraries (default: 5000)")
     ap.add_argument("--search-depth", type=int, default=128, help="Stage-2 dynamical verification pool per query (range 16-512, default: 128)")
-    ap.add_argument("--viability-floor", type=float, default=-1.2, help="Toxicity penalty threshold (-0.3 for non-toxic hits, -3.0 for cytotoxic oncology)")
+    ap.add_argument("--viability-floor", type=float, default=-1.2, help="Log-survival penalty threshold (0.0=neutral, default -1.2; -0.3 for low-toxicity hits, -3.0 for cytotoxic oncology)")
     ap.add_argument("--top-k", type=int, default=50, help="Number of final top-ranked compounds to report (default: 50)")
     ap.add_argument("--export-top-h5ad", type=int, default=0, help="Run full forward perturbation prediction (.h5ad) for top N winning hits (default: 0)")
     ap.add_argument("--hours", type=float, default=24.0, help="Exposure duration in hours when --export-top-h5ad > 0 (default: 24.0)")
@@ -77,7 +109,6 @@ def main() -> int:
 
     t0 = time.perf_counter()
     with OrbitCellClient(args.api_url, args.api_key, timeout_s=args.timeout) as client:
-        # Pre-normalize local matrices ONCE so multi-chunk custom SMILES screens do not re-read disk files
         basal_in: Any = args.input
         if args.input is not None:
             basal_in = client.prepare_input(args.input, modality="mrna", normalize=args.normalize, groupby=gb)["adata"]
@@ -116,18 +147,29 @@ def main() -> int:
             mols = _load_smiles_file(args.smiles_file)
             chunk_sz = max(50, min(int(args.chunk_molecules), 20000))
             n_chunks = (len(mols) + chunk_sz - 1) // chunk_sz
-            ckpt_path = out_dir / "screen_checkpoint.json"
-            ckpt: dict[str, Any] = (
-                json.loads(ckpt_path.read_text(encoding="utf-8"))
-                if ckpt_path.exists()
-                else {"completed_chunks": {}, "total_evaluated": 0, "total_doses": 0}
+            per_chunk_k = min(max(int(args.top_k), 50), 256)
+            cfg_sig = _compute_screen_signature(
+                mols=mols,
+                chunk_sz=chunk_sz,
+                per_chunk_k=per_chunk_k,
+                args=args,
+                deltas=deltas,
             )
+
+            ckpt_path = out_dir / "screen_checkpoint.json"
+            ckpt: dict[str, Any] = {"config_signature": cfg_sig, "completed_chunks": {}}
+            if ckpt_path.is_file():
+                try:
+                    loaded = json.loads(ckpt_path.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict) and loaded.get("config_signature") == cfg_sig and isinstance(loaded.get("completed_chunks"), dict):
+                        ckpt = loaded
+                except Exception:
+                    pass
 
             print(
                 f"[OrbitCell] Screening {len(mols):,} custom SMILES across {n_chunks} chunk(s) (chunk_size={chunk_sz})...",
                 flush=True,
             )
-            per_chunk_k = min(max(int(args.top_k), 50), 256)
             for ci in range(n_chunks):
                 ck_key = str(ci)
                 if ck_key in ckpt["completed_chunks"]:
@@ -153,7 +195,9 @@ def main() -> int:
                     "n_doses": int(res_c.get("n_compound_doses_evaluated", 0)),
                     "candidates": res_c.get("candidates", []),
                 }
-                ckpt_path.write_text(json.dumps(ckpt, ensure_ascii=False, indent=2), encoding="utf-8")
+                tmp_ck = ckpt_path.with_suffix(".json.tmp")
+                tmp_ck.write_text(json.dumps(ckpt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                tmp_ck.replace(ckpt_path)
                 print(
                     f"  [Chunk {ci + 1}/{n_chunks}] Screened {len(sub_mols):,} molecules in {time.perf_counter() - t_c:.1f}s.",
                     flush=True,
@@ -162,12 +206,12 @@ def main() -> int:
             pooled: list[dict[str, Any]] = []
             total_eval = 0
             total_doses = 0
-            for ck_val in ckpt["completed_chunks"].values():
+            for ci in range(n_chunks):
+                ck_val = ckpt["completed_chunks"].get(str(ci), {})
                 total_eval += int(ck_val.get("n_evaluated", 0))
                 total_doses += int(ck_val.get("n_doses", 0))
                 pooled.extend(ck_val.get("candidates", []))
 
-            # Global cross-chunk sort prioritizing counterfactual Pearson + composite score
             pooled.sort(
                 key=lambda r: (float(r.get("pearson", -9.0)), float(r.get("score", -99.0))),
                 reverse=True,
@@ -201,7 +245,6 @@ def main() -> int:
             flush=True,
         )
 
-        # Optional: export full forward predicted transcriptomes (.h5ad) for top lead compounds
         n_exp = min(max(0, int(args.export_top_h5ad)), len(final_hits))
         if n_exp > 0:
             leads_dir = out_dir / "top_leads_h5ad"
